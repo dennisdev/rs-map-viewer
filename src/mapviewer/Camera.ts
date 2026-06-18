@@ -12,6 +12,10 @@ export interface CameraView {
     orthoZoom: number;
 }
 
+export function cloneCameraView(view: CameraView): CameraView {
+    return { ...view, position: vec3.clone(view.position) };
+}
+
 export enum ProjectionType {
     PERSPECTIVE,
     ORTHO,
@@ -163,5 +167,33 @@ export class Camera {
 
     getMapY(): number {
         return this.getPosZ() >> 6;
+    }
+
+    /** Snapshot of the current camera, e.g. to store as a recording keyframe. */
+    getView(): CameraView {
+        return {
+            position: vec3.clone(this.pos),
+            pitch: this.pitch,
+            yaw: this.yaw,
+            fov: this.fov,
+            orthoZoom: this.orthoZoom,
+        };
+    }
+
+    /**
+     * World-space unit vector the camera looks along for the given pitch/yaw,
+     * using the same rotation convention as {@link update} (forward = local -Z
+     * transformed by Ry·Rz(180°)·Rx). `out` receives the result.
+     */
+    static getDirection(pitch: number, yaw: number, out: vec3 = vec3.create()): vec3 {
+        const m = mat4.create();
+        mat4.rotateY(m, m, (yaw - 1024) * RS_TO_RADIANS);
+        mat4.rotateZ(m, m, 180 * DEGREES_TO_RADIANS);
+        mat4.rotateX(m, m, pitch * RS_TO_RADIANS);
+        // Rotation R = Ry·Rz·Rx; forward = R · (0,0,-1) = -third column of R.
+        out[0] = -m[8];
+        out[1] = -m[9];
+        out[2] = -m[10];
+        return out;
     }
 }
