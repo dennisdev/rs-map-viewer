@@ -1,11 +1,4 @@
 {
-  "ts-node": {
-    "esm": true,
-    "files": true,
-    "compilerOptions": {
-      "module": "nodenext",
-    }
-  },
   "compilerOptions": {
     "target": "ES2020",
     "lib": [
@@ -14,7 +7,7 @@
       "esnext",
       "ES2020"
     ],
-    "types": ["@webgpu/types"],
+    "types": ["@webgpu/types", "node", "vitest/globals"],
     "allowJs": true,
     "skipLibCheck": true,
     "esModuleInterop": true,
@@ -23,13 +16,18 @@
     "forceConsistentCasingInFileNames": true,
     "noFallthroughCasesInSwitch": true,
     "module": "esnext",
-    "moduleResolution": "node",
+    "moduleResolution": "bundler",
+    // threads ships types but no "types" condition in its package.json exports.
+    "paths": {
+      "threads": ["./node_modules/threads/dist/index.d.ts"],
+      "threads/*": ["./node_modules/threads/*"]
+    },
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,
     "jsx": "react-jsx"
   },
   "include": [
-    "src", "scripts"
+    "src", "scripts", "vite.config.ts"
   ]
 }
