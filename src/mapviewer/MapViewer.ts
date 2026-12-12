@@ -91,6 +91,8 @@ export class MapViewer {
 
     /** Camera recorder authoring state, persisted to the URL `r` param. */
     recording: RecordingConfig = createDefaultRecordingConfig();
+    /** Whether the camera path is playing (overlays such as the music player hide). */
+    cameraPathPlaying: boolean = false;
 
     mapImageUrls: Map<number, string> = new Map();
     minimapImageUrls: Map<number, string> = new Map();

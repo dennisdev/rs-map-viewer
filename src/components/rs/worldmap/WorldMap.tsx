@@ -14,6 +14,7 @@ import { getMapSquareId } from "../../../rs/map/MapFileIndex";
 import { clamp } from "../../../util/MathUtil";
 import { OsrsSelect } from "../select/OsrsSelect";
 import "./WorldMap.css";
+import { WorldMapOverlay, WorldMapOverlays } from "./WorldMapOverlay";
 import locationsImport from "./locations.json";
 
 function useElementSize() {
@@ -88,6 +89,9 @@ export interface WorldMapProps {
 
     getPosition: () => Position;
     loadMapImageUrl: (mapX: number, mapY: number) => string | undefined;
+
+    /** Optional layers (music areas, ...) the user can toggle in the footer. */
+    overlays?: WorldMapOverlay[];
 }
 
 export const WorldMap = memo(function WorldMap(props: WorldMapProps) {
@@ -103,6 +107,18 @@ export const WorldMap = memo(function WorldMap(props: WorldMapProps) {
     const [tileSizeIndex, setTileSizeIndex] = useState(TILE_SIZES.indexOf(DEFAULT_TILE_SIZE));
 
     const [images, setImages] = useState<JSX.Element[]>([]);
+    const [enabledOverlays, setEnabledOverlays] = useState<Set<string>>(new Set());
+
+    const toggleOverlay = (name: string) => {
+        setEnabledOverlays((enabled) => {
+            const next = new Set(enabled);
+            if (!next.delete(name)) {
+                next.add(name);
+            }
+            return next;
+        });
+    };
+    const visibleOverlays = (props.overlays ?? []).filter((o) => enabledOverlays.has(o.name));
 
     const requestRef = useRef<number | undefined>(undefined);
 
@@ -299,6 +315,16 @@ export const WorldMap = memo(function WorldMap(props: WorldMapProps) {
         <div className="worldmap-container">
             <div className="worldmap" ref={ref}>
                 {images}
+                {visibleOverlays.length > 0 && (
+                    <WorldMapOverlays
+                        overlays={visibleOverlays}
+                        width={width}
+                        height={height}
+                        centerX={cameraX}
+                        centerY={cameraY}
+                        tileSize={tileSize}
+                    />
+                )}
                 {/* <div className=""
                 style={{
                     position: "absolute",
@@ -336,7 +362,18 @@ export const WorldMap = memo(function WorldMap(props: WorldMapProps) {
                 ></div>
             </div>
             <div className="worldmap-footer rs-border rs-background">
-                <span className="flex hide-mobile"></span>
+                <span className="worldmap-overlay-toggles flex hide-mobile">
+                    {props.overlays?.map((overlay) => (
+                        <label key={overlay.name} className="content-text">
+                            <input
+                                type="checkbox"
+                                checked={enabledOverlays.has(overlay.name)}
+                                onChange={() => toggleOverlay(overlay.name)}
+                            />
+                            <span style={{ color: overlay.color }}>■</span> {overlay.name}
+                        </label>
+                    ))}
+                </span>
                 <div className="worldmap-location-select">
                     <OsrsSelect
                         options={locationOptions}

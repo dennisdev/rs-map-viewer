@@ -28,6 +28,33 @@
     cursor: grabbing;
 }
 
+.worldmap-overlay {
+    position: absolute;
+    left: 0;
+    top: 0;
+    pointer-events: none;
+}
+
+.worldmap-overlay-label {
+    font-size: 11px;
+    text-anchor: middle;
+    paint-order: stroke;
+    stroke: black;
+    stroke-width: 3px;
+}
+
+.worldmap-overlay-toggles {
+    align-self: center;
+    gap: 12px;
+    padding-left: 8px;
+    font-size: 13px;
+}
+
+.worldmap-overlay-toggles label {
+    cursor: pointer;
+    user-select: none;
+}
+
 .worldmap-border {
     position: absolute;
     border: 2px solid #800000;
