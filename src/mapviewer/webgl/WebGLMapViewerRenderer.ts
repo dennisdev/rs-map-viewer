@@ -24,6 +24,13 @@ import { isTouchDevice, isWebGL2Supported, pixelRatio } from "../../util/DeviceU
 import { MapViewer } from "../MapViewer";
 import { CameraPathGeometry, MapViewerRenderer } from "../MapViewerRenderer";
 import { MapViewerRendererType, WEBGL } from "../MapViewerRenderers";
+import { screenToTile } from "../ScreenToTile";
+import {
+    TransportEdge,
+    buildTransportChoices,
+    matchActionsToTransports,
+    pickDestination,
+} from "../data/transports/Transport";
 import { CameraTrackOverlay } from "./CameraTrackOverlay";
 import { DrawRange, NULL_DRAW_RANGE } from "./DrawRange";
 import { InteractType } from "./InteractType";
@@ -83,6 +90,8 @@ function optimizeAssumingFlatsHaveSameFirstAndLastData(gl: WebGL2RenderingContex
         epv.provokingVertexWEBGL(epv.FIRST_VERTEX_CONVENTION_WEBGL);
     }
 }
+
+type MenuTarget = Pick<OsrsMenuEntry, "targetId" | "targetType" | "targetName" | "targetLevel">;
 
 export class WebGLMapViewerRenderer extends MapViewerRenderer<WebGLMapSquare> {
     type: MapViewerRendererType = WEBGL;
@@ -290,6 +299,13 @@ export class WebGLMapViewerRenderer extends MapViewerRenderer<WebGLMapSquare> {
         this.cameraTrackOverlay.setVisible(this.pendingCameraPathVisible);
 
         return programs;
+    }
+
+    override getTerrainHeight(x: number, y: number, plane: number): number | undefined {
+        const tileX = Math.floor(x);
+        const tileY = Math.floor(y);
+        const map = this.mapManager.getMap(tileX >> 6, tileY >> 6);
+        return map?.getTileHeight(plane, tileX & 63, tileY & 63);
     }
 
     override setCameraPath(geometry: CameraPathGeometry): void {
@@ -1325,18 +1341,20 @@ export class WebGLMapViewerRenderer extends MapViewerRenderer<WebGLMapSquare> {
         const inputManager = this.mapViewer.inputManager;
         const isMouseDown = inputManager.dragX !== -1 || inputManager.dragY !== -1;
         const picked = inputManager.pickX !== -1 && inputManager.pickY !== -1;
+        // A left click (press+release without dragging) triggers the default
+        // menu option OSRS-style instead of opening the context menu.
+        const leftClick = inputManager.leftClick;
 
-        if (!interactReady && !picked) {
+        if (!interactReady && !picked && !leftClick) {
             return;
         }
 
         const menuCooldown = isTouchDevice ? 50 : 10;
 
-        if (
-            inputManager.mouseX === -1 ||
-            inputManager.mouseY === -1 ||
-            frameCount - this.mapViewer.menuOpenedFrame < menuCooldown
-        ) {
+        if (inputManager.mouseX === -1 || inputManager.mouseY === -1) {
+            return;
+        }
+        if (!leftClick && frameCount - this.mapViewer.menuOpenedFrame < menuCooldown) {
             return;
         }
 
@@ -1345,7 +1363,7 @@ export class WebGLMapViewerRenderer extends MapViewerRenderer<WebGLMapSquare> {
             return;
         }
 
-        if (!picked && !this.mapViewer.tooltips) {
+        if (!picked && !leftClick && !this.mapViewer.tooltips) {
             this.mapViewer.closeMenu();
             return;
         }
@@ -1375,19 +1393,18 @@ export class WebGLMapViewerRenderer extends MapViewerRenderer<WebGLMapSquare> {
                     }
                     locIds.add(interactId);
 
-                    for (const option of locType.actions) {
-                        if (!option) {
-                            continue;
-                        }
-                        menuEntries.push({
-                            option,
+                    this.addActionEntries(
+                        menuEntries,
+                        locType.actions,
+                        {
                             targetId: locType.id,
                             targetType: MenuTargetType.LOC,
                             targetName: locType.name,
                             targetLevel: -1,
-                            onClick: this.mapViewer.closeMenu,
-                        });
-                    }
+                        },
+                        interactId,
+                        index,
+                    );
 
                     examineEntries.push({
                         option: "Examine",
@@ -1449,19 +1466,18 @@ export class WebGLMapViewerRenderer extends MapViewerRenderer<WebGLMapSquare> {
                     }
                     npcIds.add(interactId);
 
-                    for (const option of npcType.actions) {
-                        if (!option) {
-                            continue;
-                        }
-                        menuEntries.push({
-                            option,
+                    this.addActionEntries(
+                        menuEntries,
+                        npcType.actions,
+                        {
                             targetId: npcType.id,
                             targetType: MenuTargetType.NPC,
                             targetName: npcType.name,
                             targetLevel: npcType.combatLevel,
-                            onClick: this.mapViewer.closeMenu,
-                        });
-                    }
+                        },
+                        interactId,
+                        index,
+                    );
 
                     examineEntries.push({
                         option: "Examine",
@@ -1473,6 +1489,21 @@ export class WebGLMapViewerRenderer extends MapViewerRenderer<WebGLMapSquare> {
                     });
                 }
             }
+        }
+
+        this.addNearbyStationEntries(menuEntries, locIds);
+
+        // Left click: trigger the default (top) option when it's a transport,
+        // without opening the context menu. Non-transport defaults are ignored
+        // so normal left-click/camera-drag behaviour is unchanged.
+        if (leftClick) {
+            inputManager.leftClick = false;
+            const def = menuEntries[0];
+            if (def?.isTransport && def.onClick) {
+                def.onClick(def);
+            }
+            this.mapViewer.closeMenu();
+            return;
         }
 
         menuEntries.push({
@@ -1500,6 +1531,114 @@ export class WebGLMapViewerRenderer extends MapViewerRenderer<WebGLMapSquare> {
         this.mapViewer.menuX = inputManager.mouseX;
         this.mapViewer.menuY = inputManager.mouseY;
         this.mapViewer.menuEntries = menuEntries;
+    }
+
+    /**
+     * Adds menu entries for a picked entity's actions. Actions matching one of
+     * its transports travel: directly when there is a single destination (e.g.
+     * "Climb-up" on a staircase), through a destination picker otherwise (e.g.
+     * "Travel" on a spirit tree). Transport options that aren't actions of the
+     * entity are appended.
+     */
+    private addActionEntries(
+        menuEntries: OsrsMenuEntry[],
+        actions: (string | null | undefined)[],
+        target: MenuTarget,
+        interactId: number,
+        interactIndex: number,
+    ): void {
+        const { byAction, unmatched } = matchActionsToTransports(
+            actions,
+            this.findTransportEdges(interactId, interactIndex),
+        );
+        actions.forEach((action, i) => {
+            if (action) {
+                menuEntries.push(this.createMenuEntry(action, target, byAction.get(i)));
+            }
+        });
+        for (const [option, edges] of unmatched) {
+            menuEntries.push(this.createMenuEntry(option, target, edges));
+        }
+    }
+
+    /**
+     * Adds the options of network stations (fairy rings, spirit trees, ...)
+     * next to the hovered tile, unless their object was picked already: a
+     * fairy ring is mostly non-interactive mushrooms around a small object.
+     */
+    private addNearbyStationEntries(menuEntries: OsrsMenuEntry[], pickedLocIds: Set<number>): void {
+        const transportIndex = this.mapViewer.transportIndex;
+        const inputManager = this.mapViewer.inputManager;
+        if (!transportIndex) {
+            return;
+        }
+        const plane = this.mapViewer.cameraPlane;
+        const tile = screenToTile(
+            inputManager.mouseX,
+            inputManager.mouseY,
+            this.canvas.clientWidth,
+            this.canvas.clientHeight,
+            this.mapViewer.camera.viewProjMatrix,
+            plane,
+            (x, y, p) => this.getTerrainHeight(x, y, p),
+        );
+        if (!tile) {
+            return;
+        }
+        const edges = transportIndex
+            .findStationEdgesNear(tile.x, tile.y, plane, 1)
+            .filter((edge) => !pickedLocIds.has(edge.objectId!));
+        const byStation = new Map<number, TransportEdge[]>();
+        for (const edge of edges) {
+            byStation.set(edge.objectId!, [...(byStation.get(edge.objectId!) ?? []), edge]);
+        }
+        for (const [objectId, stationEdges] of byStation) {
+            const [{ option, target }] = stationEdges;
+            const locType = this.mapViewer.locTypeLoader.load(objectId);
+            const menuTarget: MenuTarget = {
+                targetId: objectId,
+                targetType: MenuTargetType.LOC,
+                targetName: locType.name !== "null" ? locType.name : (target ?? ""),
+                targetLevel: -1,
+            };
+            menuEntries.unshift(this.createMenuEntry(option ?? "Travel", menuTarget, stationEdges));
+        }
+    }
+
+    private createMenuEntry(
+        option: string,
+        target: MenuTarget,
+        transportEdges: TransportEdge[] | undefined,
+    ): OsrsMenuEntry {
+        return {
+            option,
+            ...target,
+            onClick: transportEdges
+                ? this.createTravelHandler(transportEdges, target.targetName)
+                : this.mapViewer.closeMenu,
+            isTransport: transportEdges !== undefined,
+        };
+    }
+
+    /** Transport edges leaving a picked entity. */
+    private findTransportEdges(interactId: number, interactIndex: number): TransportEdge[] {
+        const transportIndex = this.mapViewer.transportIndex;
+        if (!transportIndex || !this.interactBuffer) {
+            return [];
+        }
+        const mapId = this.interactBuffer[interactIndex + 1] | 0;
+        return transportIndex.findEdgesFromObject(interactId, mapId >> 8, mapId & 0xff);
+    }
+
+    private createTravelHandler(edges: TransportEdge[], title: string): () => void {
+        const choices = buildTransportChoices(edges);
+        if (choices.length === 1) {
+            return () => {
+                const [x, y, plane] = pickDestination(choices[0]);
+                this.mapViewer.teleportTo(x, y, plane);
+            };
+        }
+        return () => this.mapViewer.openTransportChoices(title, edges);
     }
 
     override async cleanUp(): Promise<void> {

@@ -18,6 +18,7 @@ import { TextureLoader } from "../rs/texture/TextureLoader";
 import { isTouchDevice, isWallpaperEngine } from "../util/DeviceUtil";
 import { CacheList, LoadedCache } from "./Caches";
 import { Camera, CameraView, ProjectionType } from "./Camera";
+import { CameraFlight } from "./CameraFlight";
 import { InputManager } from "./InputManager";
 import { MapManager } from "./MapManager";
 import { MapViewerRenderer } from "./MapViewerRenderer";
@@ -30,7 +31,13 @@ import {
 } from "./RecordingConfig";
 import { NpcSpawn } from "./data/npc/NpcSpawn";
 import { ObjSpawn } from "./data/obj/ObjSpawn";
+import { TransportEdge, TransportIndex } from "./data/transports/Transport";
 import { RenderDataWorkerPool } from "./worker/RenderDataWorkerPool";
+
+/** Camera height kept above the ground on teleport (world units, negative is up), in range. */
+const DEFAULT_HEIGHT_ABOVE_GROUND = -12;
+const MIN_HEIGHT_ABOVE_GROUND = -48;
+const MAX_HEIGHT_ABOVE_GROUND = -3;
 
 const DEFAULT_RENDER_DISTANCE = isWallpaperEngine ? 512 : 128;
 
@@ -99,6 +106,20 @@ export class MapViewer {
     loadingMapImageIds: Set<number> = new Set();
 
     cameraSpeed: number = 1;
+
+    /** Transports (doors, ships, fairy rings, teleports, ...), once loaded. */
+    transportIndex?: TransportIndex;
+    private transportIndexLoad?: Promise<TransportIndex>;
+
+    /**
+     * Destinations of a clicked transport with several of them (spirit tree,
+     * fairy ring, ...), for the UI to show a picker.
+     */
+    transportChoices?: { title: string; edges: TransportEdge[] };
+
+    /** Floor the camera was last teleported to, used to keep its height above ground. */
+    cameraPlane: number = 0;
+    private flight?: CameraFlight;
 
     constructor(
         readonly workerPool: RenderDataWorkerPool,
@@ -196,6 +217,7 @@ export class MapViewer {
         this.workerPool.loadCachedMapImages().then((mapImageUrls) => {
             mapImageUrls.forEach((value, key) => this.mapImageUrls.set(key, value));
         });
+        this.loadTransportIndex().catch((e) => console.warn("Failed to load transports", e));
     }
 
     initCache(cache: LoadedCache): void {
@@ -256,6 +278,61 @@ export class MapViewer {
             this.camera.orthoZoom = newView.orthoZoom;
         }
         this.camera.updated = true;
+    }
+
+    loadTransportIndex(): Promise<TransportIndex> {
+        if (!this.transportIndexLoad) {
+            this.transportIndexLoad = TransportIndex.load().then((index) => {
+                this.transportIndex = index;
+                return index;
+            });
+        }
+        return this.transportIndexLoad;
+    }
+
+    /**
+     * Flies the camera to a world tile and floor, keeping its height above
+     * the ground (see {@link CameraFlight}).
+     */
+    teleportTo(x: number, y: number, plane: number = 0): void {
+        this.closeMenu();
+        this.transportChoices = undefined;
+
+        const from = vec3.clone(this.camera.pos);
+        const ground = this.renderer.getTerrainHeight(from[0], from[2], this.cameraPlane);
+        const heightAboveGround =
+            ground === undefined
+                ? DEFAULT_HEIGHT_ABOVE_GROUND
+                : Math.min(
+                      Math.max(from[1] - ground, MIN_HEIGHT_ABOVE_GROUND),
+                      MAX_HEIGHT_ABOVE_GROUND,
+                  );
+        this.cameraPlane = plane;
+        this.flight = new CameraFlight(
+            from,
+            { x, y, plane },
+            heightAboveGround,
+            (tileX, tileY, tilePlane) => this.renderer.getTerrainHeight(tileX, tileY, tilePlane),
+            performance.now(),
+        );
+        this.updateFlight(performance.now());
+    }
+
+    /** Advances a teleport flight; called every frame by the renderer. */
+    updateFlight(now: number): void {
+        if (!this.flight) {
+            return;
+        }
+        if (!this.flight.update(now, this.camera.pos)) {
+            this.flight = undefined;
+        }
+        this.camera.updated = true;
+        this.updateSearchParams();
+    }
+
+    openTransportChoices(title: string, edges: TransportEdge[]): void {
+        this.transportChoices = { title, edges };
+        this.closeMenu();
     }
 
     updateSearchParams(): void {

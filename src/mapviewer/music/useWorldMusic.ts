@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { LOCATIONS_FILE, LocationData, fetchWorldData } from "../data/WorldData";
+import { findNearestLocation } from "../data/search/SearchData";
 import { MusicMode, MusicSettings, loadMusicSettings, saveMusicSettings } from "./MusicSettings";
 import { MusicTrack, MusicTrackIndex } from "./MusicTrackIndex";
 import { MusicPlaybackState, WikiMusicService } from "./WikiMusicService";
@@ -9,8 +10,6 @@ import { MusicPlaybackState, WikiMusicService } from "./WikiMusicService";
 const POSITION_CHECK_MS = 250;
 /** Tracks of the nearest areas to download ahead, so crossing into them is instant. */
 const PREFETCH_COUNT = 4;
-/** How far (tiles) the nearest named location can be to name the current area. */
-const AREA_NAME_DISTANCE = 64;
 
 const IDLE_STATE: MusicPlaybackState = {
     track: undefined,
@@ -167,23 +166,6 @@ export function useWorldMusic(getPosition: () => { x: number; y: number }): Worl
         }),
         [state, settings, index, area, updateSettings],
     );
-}
-
-function findNearestLocation(
-    locations: LocationData[],
-    x: number,
-    y: number,
-): LocationData | undefined {
-    let nearest: LocationData | undefined;
-    let nearestDistSq = AREA_NAME_DISTANCE * AREA_NAME_DISTANCE;
-    for (const location of locations) {
-        const distSq = (location.x - x) ** 2 + (location.y - y) ** 2;
-        if (distSq < nearestDistSq) {
-            nearest = location;
-            nearestDistSq = distSq;
-        }
-    }
-    return nearest;
 }
 
 function effectiveVolume(settings: MusicSettings): number {
