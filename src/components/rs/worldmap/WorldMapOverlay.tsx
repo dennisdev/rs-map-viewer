@@ -95,7 +95,7 @@ const OverlayShapes = memo(function OverlayShapes({ overlay }: { overlay: WorldM
                     y1={y0}
                     x2={x1}
                     y2={y1}
-                    strokeOpacity={0.7}
+                    strokeOpacity={0.45}
                     strokeWidth={1.5}
                     vectorEffect="non-scaling-stroke"
                 />

@@ -268,6 +268,7 @@ export class WebGLMapSquare {
             vertexArray,
 
             heightMapTexture,
+            mapData.heightMapTextureData,
 
             modelInfoTexture,
             modelInfoTextureAlpha,
@@ -316,6 +317,8 @@ export class WebGLMapSquare {
         readonly vertexArray: VertexArray,
 
         readonly heightMapTexture: Texture,
+        /** Per level and tile (borders included): -tileHeight / 8, as uploaded to the GPU. */
+        readonly heightMap: Int16Array,
 
         // Model info
         readonly modelInfoTexture: Texture,
@@ -361,6 +364,15 @@ export class WebGLMapSquare {
 
     getTileRenderFlag(level: number, tileX: number, tileY: number): number {
         return this.tileRenderFlags[level][tileX + this.borderSize][tileY + this.borderSize];
+    }
+
+    /** Ground height of a tile (world units, negative is up). */
+    getTileHeight(level: number, tileX: number, tileY: number): number {
+        const size = Scene.MAP_SQUARE_SIZE + this.borderSize * 2;
+        const index =
+            level * size * size + (tileY + this.borderSize) * size + tileX + this.borderSize;
+        // Tile heights are in scene units: 8 per height unit, 128 per tile.
+        return (-this.heightMap[index] * 8) / 128;
     }
 
     getMapDistance(mapX: number, mapY: number): number {

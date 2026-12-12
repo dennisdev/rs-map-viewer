@@ -19,10 +19,10 @@ export const OsrsSelect = memo(function OsrsSelect<
 >(props: Props<Option, IsMulti, Group>) {
     return (
         <Select
-            {...props}
             menuPlacement="auto"
             placeholder="Search"
             filterOption={createFilter({ ignoreAccents: false })}
+            {...props}
             components={{
                 DropdownIndicator: () => null,
                 IndicatorSeparator: () => null,

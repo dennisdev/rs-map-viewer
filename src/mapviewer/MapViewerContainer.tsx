@@ -8,6 +8,8 @@ import { OsrsMenu, OsrsMenuProps } from "../components/rs/menu/OsrsMenu";
 import { MinimapContainer } from "../components/rs/minimap/MinimapContainer";
 import { MusicLibraryModal } from "../components/rs/music/MusicLibraryModal";
 import { MusicPlayer } from "../components/rs/music/MusicPlayer";
+import { TeleportModal } from "../components/rs/teleport/TeleportModal";
+import { TransportChoicesModal } from "../components/rs/teleport/TransportChoicesModal";
 import { WorldMapModal } from "../components/rs/worldmap/WorldMapModal";
 import { WorldMapOverlay } from "../components/rs/worldmap/WorldMapOverlay";
 import { RS_TO_DEGREES } from "../rs/MathConstants";
@@ -18,8 +20,12 @@ import { MapViewer } from "./MapViewer";
 import "./MapViewerContainer.css";
 import { MapViewerControls } from "./MapViewerControls";
 import { MapViewerRenderer } from "./MapViewerRenderer";
+import { Destination } from "./data/search/RecentTeleports";
+import { Teleport, TransportEdge, TransportMapLinks } from "./data/transports/Transport";
 import { MusicTrack } from "./music/MusicTrackIndex";
 import { useWorldMusic } from "./music/useWorldMusic";
+
+const NO_EDGES: TransportEdge[] = [];
 
 interface MapViewerContainerProps {
     mapViewer: MapViewer;
@@ -38,6 +44,10 @@ export function MapViewerContainer({ mapViewer }: MapViewerContainerProps): JSX.
     const [isWorldMapOpen, setWorldMapOpen] = useState<boolean>(false);
     const [isMusicLibraryOpen, setMusicLibraryOpen] = useState(false);
     const [cameraPathPlaying, setCameraPathPlaying] = useState(false);
+    const [isTeleportOpen, setTeleportOpen] = useState(false);
+    const [teleports, setTeleports] = useState<Teleport[]>([]);
+    const [transportLinks, setTransportLinks] = useState<TransportMapLinks>();
+    const [transportChoices, setTransportChoices] = useState(mapViewer.transportChoices);
 
     const [menuProps, setMenuProps] = useState<OsrsMenuProps | undefined>(undefined);
 
@@ -72,6 +82,8 @@ export function MapViewerContainer({ mapViewer }: MapViewerContainerProps): JSX.
         }
 
         setCameraPathPlaying(mapViewer.cameraPathPlaying);
+        // Set by transport menu options (outside React) to show a destination picker.
+        setTransportChoices(mapViewer.transportChoices);
 
         requestRef.current = requestAnimationFrame(animate);
     };
@@ -96,9 +108,7 @@ export function MapViewerContainer({ mapViewer }: MapViewerContainerProps): JSX.
 
     const onMapClicked = useCallback(
         (x: number, y: number) => {
-            mapViewer.camera.pos[0] = x;
-            mapViewer.camera.pos[2] = y;
-            mapViewer.camera.updated = true;
+            mapViewer.teleportTo(Math.floor(x), Math.floor(y));
             closeWorldMap();
         },
         [mapViewer, closeWorldMap],
@@ -116,7 +126,59 @@ export function MapViewerContainer({ mapViewer }: MapViewerContainerProps): JSX.
 
     const music = useWorldMusic(getMapPosition);
 
-    const worldMapOverlays = useMemo(() => [createMusicAreaOverlay(music.tracks)], [music.tracks]);
+    const worldMapOverlays = useMemo(
+        () => [
+            createMusicAreaOverlay(music.tracks),
+            ...(transportLinks ? [createTransportOverlay(transportLinks)] : []),
+        ],
+        [music.tracks, transportLinks],
+    );
+    useEffect(() => {
+        mapViewer
+            .loadTransportIndex()
+            .then((index) => {
+                setTeleports(index.getTeleports());
+                setTransportLinks(index.getMapLinks());
+            })
+            .catch(() => {});
+    }, [mapViewer]);
+
+    const openTeleport = useCallback(() => setTeleportOpen(true), []);
+
+    const closeTeleport = useCallback(() => {
+        setTeleportOpen(false);
+        renderer.canvas.focus();
+    }, [renderer]);
+
+    const onTeleport = useCallback(
+        ({ x, y, plane }: Destination) => {
+            mapViewer.teleportTo(x, y, plane);
+            closeTeleport();
+        },
+        [mapViewer, closeTeleport],
+    );
+
+    // T opens the teleport panel (unless typing somewhere).
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            const target = e.target as HTMLElement | null;
+            const typing =
+                target?.tagName === "INPUT" ||
+                target?.tagName === "TEXTAREA" ||
+                target?.isContentEditable;
+            if (e.code === "KeyT" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                e.preventDefault();
+                setTeleportOpen(true);
+            }
+        };
+        document.addEventListener("keydown", onKeyDown);
+        return () => document.removeEventListener("keydown", onKeyDown);
+    }, []);
+
+    const closeTransportChoices = useCallback(() => {
+        mapViewer.transportChoices = undefined;
+        renderer.canvas.focus();
+    }, [mapViewer, renderer]);
 
     const openMusicLibrary = useCallback(() => setMusicLibraryOpen(true), []);
 
@@ -180,6 +242,13 @@ export function MapViewerContainer({ mapViewer }: MapViewerContainerProps): JSX.
 
                         <div className="fps-counter content-text">{fps}</div>
                         <div className="fps-counter content-text">{mapViewer.debugText}</div>
+                        <button
+                            className="teleport-button rs-border rs-background content-text"
+                            onClick={openTeleport}
+                            title="Teleport (T)"
+                        >
+                            Teleport
+                        </button>
                     </div>
                     <WorldMapModal
                         isOpen={isWorldMapOpen}
@@ -192,6 +261,19 @@ export function MapViewerContainer({ mapViewer }: MapViewerContainerProps): JSX.
                     {!cameraPathPlaying && (
                         <MusicPlayer music={music} onOpenLibrary={openMusicLibrary} />
                     )}
+                    <TeleportModal
+                        isOpen={isTeleportOpen}
+                        teleports={teleports}
+                        npcSpawns={mapViewer.npcSpawns}
+                        onTeleport={onTeleport}
+                        onRequestClose={closeTeleport}
+                    />
+                    <TransportChoicesModal
+                        edges={transportChoices?.edges ?? NO_EDGES}
+                        title={transportChoices?.title ?? ""}
+                        onTeleport={onTeleport}
+                        onRequestClose={closeTransportChoices}
+                    />
                     <MusicLibraryModal
                         isOpen={isMusicLibraryOpen}
                         tracks={music.tracks}
@@ -230,6 +312,27 @@ export function MapViewerContainer({ mapViewer }: MapViewerContainerProps): JSX.
             <RendererCanvas renderer={renderer} />
         </div>
     );
+}
+
+/** Long transport links and network stops (fairy rings, spirit trees, ...). */
+function createTransportOverlay({ lines, stops }: TransportMapLinks): WorldMapOverlay {
+    const square = (x: number, y: number) => [
+        x - 1,
+        y - 1,
+        x + 2,
+        y - 1,
+        x + 2,
+        y + 2,
+        x - 1,
+        y + 2,
+    ];
+    return {
+        name: "Transports",
+        color: "#4fc3f7",
+        lines,
+        polygons: stops.map((stop) => square(stop.x, stop.y)),
+        labels: stops.map((stop) => ({ text: stop.label, x: stop.x + 0.5, y: stop.y + 2.5 })),
+    };
 }
 
 /** Music areas for the world map; areas shared by several tracks are drawn once. */

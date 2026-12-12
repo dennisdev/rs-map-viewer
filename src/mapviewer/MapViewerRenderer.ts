@@ -76,7 +76,16 @@ export abstract class MapViewerRenderer<T extends MapSquare = MapSquare> extends
 
     queueLoadMap(mapX: number, mapY: number): void {}
 
+    /**
+     * Ground height (world units, negative is up) at a world tile and floor,
+     * or undefined while its terrain isn't loaded.
+     */
+    getTerrainHeight(_x: number, _y: number, _plane: number): number | undefined {
+        return undefined;
+    }
+
     handleInput(deltaTime: number) {
+        this.mapViewer.updateFlight(performance.now());
         this.handleKeyInput(deltaTime);
         this.handleMouseInput();
         this.handleControllerInput(deltaTime);
