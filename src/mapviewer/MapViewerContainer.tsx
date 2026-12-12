@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Joystick } from "react-joystick-component";
 import { useSearchParams } from "react-router-dom";
 
@@ -6,7 +6,10 @@ import { RendererCanvas } from "../components/renderer/RendererCanvas";
 import { OsrsLoadingBar } from "../components/rs/loading/OsrsLoadingBar";
 import { OsrsMenu, OsrsMenuProps } from "../components/rs/menu/OsrsMenu";
 import { MinimapContainer } from "../components/rs/minimap/MinimapContainer";
+import { MusicLibraryModal } from "../components/rs/music/MusicLibraryModal";
+import { MusicPlayer } from "../components/rs/music/MusicPlayer";
 import { WorldMapModal } from "../components/rs/worldmap/WorldMapModal";
+import { WorldMapOverlay } from "../components/rs/worldmap/WorldMapOverlay";
 import { RS_TO_DEGREES } from "../rs/MathConstants";
 import { DownloadProgress } from "../rs/cache/CacheFiles";
 import { formatBytes } from "../util/BytesUtil";
@@ -15,6 +18,8 @@ import { MapViewer } from "./MapViewer";
 import "./MapViewerContainer.css";
 import { MapViewerControls } from "./MapViewerControls";
 import { MapViewerRenderer } from "./MapViewerRenderer";
+import { MusicTrack } from "./music/MusicTrackIndex";
+import { useWorldMusic } from "./music/useWorldMusic";
 
 interface MapViewerContainerProps {
     mapViewer: MapViewer;
@@ -31,6 +36,8 @@ export function MapViewerContainer({ mapViewer }: MapViewerContainerProps): JSX.
     const [fps, setFps] = useState(0);
     const [cameraYaw, setCameraYaw] = useState(mapViewer.camera.getYaw());
     const [isWorldMapOpen, setWorldMapOpen] = useState<boolean>(false);
+    const [isMusicLibraryOpen, setMusicLibraryOpen] = useState(false);
+    const [cameraPathPlaying, setCameraPathPlaying] = useState(false);
 
     const [menuProps, setMenuProps] = useState<OsrsMenuProps | undefined>(undefined);
 
@@ -63,6 +70,8 @@ export function MapViewerContainer({ mapViewer }: MapViewerContainerProps): JSX.
         } else {
             setMenuProps(undefined);
         }
+
+        setCameraPathPlaying(mapViewer.cameraPathPlaying);
 
         requestRef.current = requestAnimationFrame(animate);
     };
@@ -104,6 +113,17 @@ export function MapViewerContainer({ mapViewer }: MapViewerContainerProps): JSX.
             y,
         };
     }, [mapViewer]);
+
+    const music = useWorldMusic(getMapPosition);
+
+    const worldMapOverlays = useMemo(() => [createMusicAreaOverlay(music.tracks)], [music.tracks]);
+
+    const openMusicLibrary = useCallback(() => setMusicLibraryOpen(true), []);
+
+    const closeMusicLibrary = useCallback(() => {
+        setMusicLibraryOpen(false);
+        renderer.canvas.focus();
+    }, [renderer]);
 
     const loadMapImageUrl = useCallback(
         (mapX: number, mapY: number) => {
@@ -167,6 +187,17 @@ export function MapViewerContainer({ mapViewer }: MapViewerContainerProps): JSX.
                         onDoubleClick={onMapClicked}
                         getPosition={getMapPosition}
                         loadMapImageUrl={loadMapImageUrl}
+                        overlays={worldMapOverlays}
+                    />
+                    {!cameraPathPlaying && (
+                        <MusicPlayer music={music} onOpenLibrary={openMusicLibrary} />
+                    )}
+                    <MusicLibraryModal
+                        isOpen={isMusicLibraryOpen}
+                        tracks={music.tracks}
+                        currentTrack={music.state.track}
+                        onRequestClose={closeMusicLibrary}
+                        onSelect={music.playTrack}
                     />
                 </span>
             )}
@@ -199,4 +230,35 @@ export function MapViewerContainer({ mapViewer }: MapViewerContainerProps): JSX.
             <RendererCanvas renderer={renderer} />
         </div>
     );
+}
+
+/** Music areas for the world map; areas shared by several tracks are drawn once. */
+function createMusicAreaOverlay(tracks: MusicTrack[]): WorldMapOverlay {
+    const tracksByArea = new Map<string, { area: number[]; names: string[] }>();
+    for (const track of tracks) {
+        for (const area of track.areas ?? []) {
+            const key = area.join(",");
+            const entry = tracksByArea.get(key) ?? { area, names: [] };
+            entry.names.push(track.name);
+            tracksByArea.set(key, entry);
+        }
+    }
+    const areas = [...tracksByArea.values()];
+    return {
+        name: "Music areas",
+        color: "#ff981f",
+        polygons: areas.map((a) => a.area),
+        labels: areas.map(({ area, names }) => ({ text: names.join(", "), ...centroid(area) })),
+    };
+}
+
+function centroid(points: number[]): { x: number; y: number } {
+    let x = 0;
+    let y = 0;
+    for (let i = 0; i < points.length; i += 2) {
+        x += points[i];
+        y += points[i + 1];
+    }
+    const count = points.length / 2;
+    return { x: x / count, y: y / count };
 }

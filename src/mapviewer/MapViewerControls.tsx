@@ -306,7 +306,8 @@ export const MapViewerControls = memo(
         // Only show the rail overlay while playback is paused.
         useEffect(() => {
             renderer.setCameraPathVisible(!isCameraRunning);
-        }, [renderer, isCameraRunning]);
+            mapViewer.cameraPathPlaying = isCameraRunning;
+        }, [mapViewer, renderer, isCameraRunning]);
 
         // Persist recording state to the URL whenever it changes.
         useEffect(() => {
