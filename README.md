@@ -16,13 +16,18 @@ $ npm run download-caches
 $ npm start
 ```
 
+The music, location and transport data in `public/data/` is generated from upstream sources by
+`npm run generate-world-data` (see `scripts/world-data/generate.ts`).
+
 ## Credits
 
 - Jagex
 - [RuneLite](https://github.com/runelite/runelite)
 - [OpenRS2 Archive](https://archive.openrs2.org/) - Caches
 - [RuneScape Archive](https://rs-archive.github.io/) - Caches
-- [OSRS Wiki](https://oldschool.runescape.wiki/) - Item spawns
+- [OSRS Wiki](https://oldschool.runescape.wiki/) - Item spawns, music tracks and areas, locations
+  (partly via [parsed-osrs](https://github.com/Flipping-Utilities/parsed-osrs))
+- [Shortest Path](https://github.com/Skretzo/shortest-path) - Transports and teleports
 - [2004scape](https://github.com/2004scape/Server) - Npc spawns
 - [2009scape](https://gitlab.com/2009scape/2009scape) - Npc spawns
 - [RuneStar](https://github.com/RuneStar/fonts) - Fonts
