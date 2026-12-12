@@ -40,7 +40,8 @@
     "prepare": "husky",
     "download-caches": "node scripts/download-caches.cjs",
     "export-textures": "npx tsx scripts/cache/export-textures.ts",
-    "export-height-map": "npx tsx scripts/cache/export-height-map.ts"
+    "export-height-map": "npx tsx scripts/cache/export-height-map.ts",
+    "generate-world-data": "npx tsx scripts/world-data/generate.ts"
   },
   "lint-staged": {
     "*.{js,ts,jsx,tsx,css,md}": "prettier --write"
