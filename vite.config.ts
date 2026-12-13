@@ -1,7 +1,8 @@
 import react from "@vitejs/plugin-react";
-import { createReadStream, readFileSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
-import type { Plugin } from "vite";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import serveStatic from "serve-static";
+import type { Plugin, PreviewServer, ViteDevServer } from "vite";
 import { defineConfig } from "vitest/config";
 
 const CACHES_ROOT = resolve(process.cwd(), "caches");
@@ -11,23 +12,6 @@ const CROSS_ORIGIN_ISOLATION_HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Embedder-Policy": "require-corp",
 };
-
-const MIME_TYPES: Record<string, string> = {
-    ".dat": "application/octet-stream",
-    ".dat2": "application/octet-stream",
-    ".json": "application/json",
-    ".png": "image/png",
-    ".wasm": "application/wasm",
-    ".zip": "application/zip",
-};
-
-function mimeFor(filePath: string): string {
-    const dot = filePath.lastIndexOf(".");
-    if (dot === -1) {
-        return "application/octet-stream";
-    }
-    return MIME_TYPES[filePath.slice(dot).toLowerCase()] ?? "application/octet-stream";
-}
 
 // Replicates ts-shader-loader: resolves `#include "./path";` directives in
 // .glsl files and returns the resulting source as a string module.
@@ -56,39 +40,35 @@ function glslIncludesPlugin(): Plugin {
     };
 }
 
-// Serves the gitignored `caches/` directory at `/caches` during dev,
-// matching the previous craco devServer express.static middleware.
+// Serves the gitignored `caches/` directory at `/caches` in the dev and preview
+// servers, matching the previous craco devServer express.static middleware
+// (including Range requests, so interrupted downloads can resume).
 function serveCachesPlugin(): Plugin {
+    const serve = serveStatic(CACHES_ROOT, {
+        fallthrough: false,
+        index: false,
+        redirect: false,
+        setHeaders(res) {
+            res.setHeader("Cache-Control", "no-cache");
+        },
+    });
+
+    function configure({ middlewares }: ViteDevServer | PreviewServer) {
+        middlewares.use("/caches", (req, res, next) => {
+            serve(req, res, (error) => {
+                if (!error || error.statusCode >= 500 || res.headersSent) {
+                    return next(error);
+                }
+                res.writeHead(error.statusCode, error.headers);
+                res.end();
+            });
+        });
+    }
+
     return {
         name: "serve-caches",
-        configureServer(server) {
-            server.middlewares.use("/caches", (req, res, next) => {
-                const reqUrl = decodeURIComponent((req.url ?? "").replace(/^\//, ""));
-                const filePath = normalize(join(CACHES_ROOT, reqUrl));
-                const rel = relative(CACHES_ROOT, filePath);
-                if (rel.startsWith("..") || isAbsolute(rel)) {
-                    res.statusCode = 403;
-                    res.end();
-                    return;
-                }
-                const notFound = () => {
-                    res.statusCode = 404;
-                    res.end();
-                };
-                try {
-                    const stat = statSync(filePath);
-                    if (stat.isDirectory()) {
-                        notFound();
-                        return;
-                    }
-                    res.setHeader("Content-Type", mimeFor(filePath));
-                    res.setHeader("Cache-Control", "no-cache");
-                    createReadStream(filePath).on("error", notFound).pipe(res);
-                } catch {
-                    notFound();
-                }
-            });
-        },
+        configureServer: configure,
+        configurePreviewServer: configure,
     };
 }
 
